@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "parla"
+version = "0.1.0"
+description = "Voice conversations with the Claude Code CLI, from your terminal. Local-first STT/TTS, optional OpenAI."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Your Name" }]
+keywords = ["claude", "claude-code", "voice", "stt", "tts", "whisper", "cli", "speech"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+
+# Base: portable, no native ML toolchain required.
+dependencies = [
+    "numpy>=1.24",
+    "sounddevice>=0.4.6",
+    "pyttsx3>=2.90",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+# Free, fully-local speech-to-text.
+local = ["faster-whisper>=1.0"]
+# OpenAI-powered STT and TTS (requires OPENAI_API_KEY).
+openai = ["openai>=1.40"]
+# Free, high-quality neural pt-BR TTS via Microsoft Edge voices (no API key).
+edge = ["edge-tts>=6.1", "miniaudio>=1.59"]
+# Everything.
+all = ["faster-whisper>=1.0", "openai>=1.40", "edge-tts>=6.1", "miniaudio>=1.59"]
+
+[project.scripts]
+parla = "parla.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/your-org/parla"
+Issues = "https://github.com/your-org/parla/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["parla"]
