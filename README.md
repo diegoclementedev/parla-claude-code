@@ -1,338 +1,176 @@
-# parla
+# parla — voz para o Claude Code
 
-**Voice for the Claude Code CLI — straight from your terminal.**
-
-Two modes:
-
-- **`parla listen` (sidecar)** — keep using the Claude Code CLI exactly as you
-  do today (type, or use the built-in `/voice` dictation). A background daemon
-  watches Claude's output and **speaks the replies back to you**. Your workflow
-  doesn't change; you just start hearing the answers.
-- **`parla call` (two-way)** — a full hands-free loop where *parla* is the host:
-  it captures the mic, transcribes, asks Claude Code (headless), and speaks the
-  reply.
-
-Both share the same speech stack:
-
-- 🆓 **Local-first & free by default** — speech-to-text with
-  [faster-whisper](https://github.com/SYSTRAN/faster-whisper); text-to-speech
-  with the OS engine, or **free neural pt-BR voices via Microsoft Edge**
-  (`PARLA_TTS=edge`, no API key).
-- 🔑 **Optional OpenAI** — flip one setting to use the OpenAI transcription and
-  speech APIs.
-- 🎙️ **A distinct voice per project** — in sidecar mode each project gets its
-  own pt-BR voice, so you can tell them apart by ear with several sessions open.
-- 💻 **Cross-platform** — Windows, macOS and Linux. Audio I/O via
-  [`sounddevice`](https://python-sounddevice.readthedocs.io/) (PortAudio).
-- 🧩 **Pluggable** — STT and TTS sit behind small interfaces; swapping a
-  provider (or adding Piper/Kokoro/Silero) is a single class.
-
-> `parla` is an independent open-source project. It is not affiliated with or
-> endorsed by Anthropic. "Claude" and "Claude Code" are trademarks of Anthropic.
+Dá voz ao Claude Code. Você usa o CLI normalmente; o parla fica em segundo
+plano e **fala** as respostas e o que o Claude está fazendo, em português, com
+voz neural — sem você precisar ficar lendo a tela.
 
 ---
 
-## Sidecar mode (`parla listen`) — recommended
+## Como funciona
 
-This is the "keep using Claude Code normally, just hear the answers" mode, and
-it's the simplest to live with.
+O parla registra *hooks* no Claude Code. Toda vez que o Claude escreve algo, usa
+uma skill ou pede permissão, o evento é enviado a um pequeno daemon local
+(`parla listen`) que lê o texto e fala.
 
-```
-you type / dictate in Claude Code (normal, visible)
-        │
-        ▼
-  Claude Code answers ──▶ Stop hook ──▶ parla daemon (background)
-                                          │ reads the transcript .jsonl
-                                          │ extracts the new reply, strips markdown
-                                          ▼
-                                       🔊 speaks it
-```
-
-Setup (once per project, or `--global` for all projects):
-
-```bash
-pip install "parla[local]"     # free local TTS; or [openai]
-parla install-hooks            # registers Stop + Notification hooks in .claude/settings.json
-```
-
-Then, in a spare terminal:
-
-```bash
-parla listen                   # start the daemon; leave it running
-```
-
-Now use the Claude Code CLI as you always do. Every time Claude finishes a
-reply, you hear it; when it asks for permission, you hear that too. To talk
-back, just type — or use Claude Code's built-in `/voice` dictation for full
-hands-free.
-
-How it captures the output: the hooks send each event to the daemon, which
-reads the session transcript (`transcript_path`) and speaks only the new
-assistant text. It **never scrapes the terminal** (no ANSI parsing) and the
-hook returns immediately, so Claude Code is never blocked. Code blocks are
-skipped (replaced by a short spoken note) — reading code aloud is useless.
-
-Remove the hooks anytime with `parla uninstall-hooks`.
-
-### Sounding like Claude is working (verbosity)
-
-By default the sidecar narrates the *middle* of a turn, not just the final
-answer, so long agentic runs don't feel frozen. Pick how much you want to hear
-with `parla listen --verbosity <level>`:
-
-- **quiet** — only the final reply and permission/attention prompts.
-- **normal** (default) — also speaks the text Claude writes before each tool and
-  a short narration of the action ("rodando os testes", "editando Main.cs",
-  "consultando datadog"), plus session start, context compaction, and failures.
-- **verbose** — also announces subagent completions.
-
-What gets narrated comes from the hook events: `PreToolUse` (preamble text +
-action), `PostToolUseFailure` (only failures), `StopFailure` (why a turn
-stopped — rate limit, overload), `SessionStart`, `PreCompact`, and `SubagentStop`.
-Tool calls are humanised, never read verbatim — a Bash call speaks Claude's own
-short description, file tools speak the basename, MCP tools name their server.
-
-It also announces *how* Claude is working, by name where the event allows:
-
-- **MCP server** — `mcp__<server>__<tool>` tool calls → "consultando datadog".
-- **Specialist subagent** — `SubagentStart`/`SubagentStop` carry `agent_type` →
-  "Chamando o especialista review-csharp" / "review-csharp concluiu".
-- **Skill** — the `Skill` tool (model-invoked, via PreToolUse) and
-  `UserPromptExpansion` (a `/skill` typed directly) → "usando a skill sabatina".
-- **Rule / CLAUDE.md** — best-effort only (verbose). Rules are injected into
-  context, not "read" mid-turn, so `InstructionsLoaded` announces generically
-  ("Regras do projeto carregadas"); it can't reliably name which rule.
-
-If you want zero narration overhead, install only the reply hooks:
-`parla install-hooks --minimal`.
-
-### Voices — pt-BR that doesn't sound robotic
-
-The OS engine (`system`) is robotic in Portuguese. For natural pt-BR, free and
-without a key, use the **edge** backend (Microsoft neural voices, the same ones
-Azure exposes):
-
-```bash
-pip install "parla[edge]"
-parla listen --tts edge
-```
-
-Default is `pt-BR-FranciscaNeural`; other good ones are `pt-BR-AntonioNeural`
-and `pt-BR-ThalitaNeural` (`edge-tts --list-voices` shows them all). Edge is not
-fully offline (it calls Microsoft's public endpoint) but it's free. For an
-offline neural option, plug Piper or Kokoro behind the same `TtsProvider`.
-
-**A distinct voice per project.** With several sessions open, telling them apart
-by name gets old — so the sidecar gives each project its own voice. It's on by
-default (round-robin over the voice pool) and pairs perfectly with edge's pt-BR
-voices. Pin them explicitly if you like:
-
-```bash
-export PARLA_VOICE_MAP="nexinvoice:pt-BR-AntonioNeural,mutuus:pt-BR-FranciscaNeural"
-```
-
-Turn it off with `PARLA_VOICE_PER_PROJECT=false`.
+Não há microfone nem transcrição — é **só saída de voz**. Você continua
+digitando (ou ditando com o `/voice` nativo) como sempre.
 
 ---
 
-### Which session does it read? And multiple projects at once
+## Pré-requisitos
 
-The daemon never guesses. Every hook event carries the `session_id`, `cwd` and
-`transcript_path` of the session that fired it, and `parla _hook` forwards that
-JSON as-is — so the daemon reads exactly the right transcript. The real question
-with several Claude Code sessions running at once is *audio routing*. Three ways
-to handle it:
+- **Python 3.10+**
+- **Claude Code CLI** instalado e funcionando
 
-- **One daemon, announced (default).** Install hooks `--global` and run a single
-  `parla listen`. When the speaking source changes, it prefixes the project name
-  ("Em nexinvoice. …"), so a shared daemon stays intelligible. Audio is still
-  serial (one reply finishes before the next starts). Turn it off with
-  `--no-announce`.
-- **One daemon per project, on its own port (full isolation).** Pin a port when
-  installing per-project hooks, then run a daemon per project — each can even use
-  a different output device (`PARLA_OUTPUT_DEVICE`):
-  ```bash
-  cd nexinvoice && parla install-hooks --port 8888
-  cd ../mutuus  && parla install-hooks --port 8889
-  # terminal A:
-  parla listen --port 8888
-  # terminal B:
-  parla listen --port 8889
-  ```
-- **One daemon, filtered.** Use global hooks but make a daemon speak only one
-  project: `parla listen --match mutuus` ignores every session whose `cwd`
-  doesn't contain `mutuus`.
-
-**What happens when two sessions reply at once?** With a single daemon the
-speaker is serial: utterances never overlap. If session A is mid-reply when
-session B finishes, B is queued and spoken right after A — in arrival order,
-each in its own voice, with the project announced ("Em mutuus. …") at the moment
-it's actually played. Concurrent hooks are handled on separate threads but the
-voice assignment is locked, so two projects starting at the exact same instant
-still each get a stable, distinct voice. The trade-off: B waits for A to finish,
-so a long reply in A delays B. If you'd rather hear them truly in parallel, run
-one daemon per project on its own port and send each to a different output
-device (`PARLA_OUTPUT_DEVICE`) — though two voices at once is harder to follow,
-which is why serial is the default.
+A voz neural usa o serviço gratuito da Microsoft (edge-tts) — não precisa de
+chave de API, mas precisa de internet.
 
 ---
 
-## Two-way mode (`parla call`)
+## Instalação e uso
 
+Em todos os sistemas o fluxo é o mesmo: **instalar → registrar hooks → subir o
+daemon → usar o Claude Code**. Os comandos abaixo usam `python -m parla`, que
+funciona sem depender do PATH.
 
-Each turn is half-duplex: the microphone is open only while you speak, and
-closes while Parla talks, which avoids echo without acoustic cancellation.
-Conversation context is preserved across turns using Claude Code's documented
-headless pattern (`--output-format json` to capture the `session_id`, then
-`--resume <session_id>` on every following turn, all from the same directory).
+### Windows
 
----
+```powershell
+# Dentro da pasta do parla (onde está o pyproject.toml)
+python -m pip install -e ".[edge]"
 
-## Prerequisites
+# Registrar os hooks no projeto atual (use --global para todos os projetos)
+python -m parla install-hooks
 
-1. **Python 3.10+**
-2. **Claude Code CLI**, installed and logged in:
-   ```bash
-   npm install -g @anthropic-ai/claude-code
-   claude            # run once to log in, then exit
-   ```
-   (Requires Node.js — see the Claude Code docs for the current supported
-   version.)
-3. **An audio backend** (PortAudio ships with the `sounddevice` wheels on
-   Windows/macOS; on Linux you may need system packages — see below).
-
----
-
-## Install
-
-```bash
-# free, fully-local stack (Whisper STT + OS TTS)
-pip install "parla[local]"
-
-# OpenAI providers instead (or in addition)
-pip install "parla[openai]"
-
-# everything
-pip install "parla[all]"
+# Subir o daemon e deixar rodando
+python -m parla listen
 ```
 
-From source:
+### macOS
+
 ```bash
-git clone https://github.com/your-org/parla.git
-cd parla
-pip install -e ".[local]"
+pip3 install -e ".[edge]"
+
+python3 -m parla install-hooks
+
+python3 -m parla listen
 ```
 
-### Platform notes
+### Ubuntu / Linux
 
-**Windows** (primary target)
-- Run from **PowerShell** or **Git Bash** (a real terminal, not inside WSL —
-  audio passthrough in WSL is unreliable).
-- TTS uses SAPv5, already present on Windows. Microphone access uses WASAPI via
-  PortAudio — no extra install.
-- If `claude` is not found, make sure the npm global bin is on `PATH`
-  (`npm config get prefix`).
+```bash
+# Biblioteca de áudio (uma vez)
+sudo apt install -y libportaudio2
 
-**macOS**
-- TTS uses `NSSpeechSynthesizer` (built in). Grant microphone permission to your
-  terminal app on first run.
+pip3 install -e ".[edge]"
 
-**Ubuntu / Linux**
-- Install audio + TTS system packages:
-  ```bash
-  sudo apt install -y libportaudio2 espeak-ng
-  ```
-- For an NVIDIA GPU, set `PARLA_WHISPER_DEVICE=cuda` and
-  `PARLA_WHISPER_COMPUTE=float16`.
+python3 -m parla install-hooks
+
+python3 -m parla listen
+```
+
+### Usar
+
+Com o daemon rodando, abra **outro terminal** e use o Claude Code normalmente,
+no mesmo projeto onde registrou os hooks:
+
+```bash
+claude
+```
+
+As respostas saem faladas. Pronto.
+
+> **Dica:** rode o `listen` de **dentro da pasta do parla** para ele ler o
+> `.env`. Para todos os projetos narrarem, registre os hooks com `--global`.
 
 ---
 
-## Usage
+## Controles (enquanto o `listen` roda)
+
+No terminal do daemon:
+
+- **ENTER** — pula a fala atual e vai para a próxima
+- **`c` + ENTER** — pula a atual e limpa a fila inteira
+- **Ctrl+C** — encerra o daemon
+
+Também dá para pular de outro terminal ou de um atalho do sistema:
 
 ```bash
-# free local stack, talking in Brazilian Portuguese, default project = current dir
-parla
-
-# pick the project Claude Code operates on
-parla --cwd /path/to/repo
-
-# use OpenAI for both STT and TTS
-parla --stt openai --tts openai
-
-# smaller, faster local model
-parla --stt local --model small --language pt
-
-# disable streaming (wait for the full reply before speaking)
-parla --no-stream
-
-# list audio devices (to set PARLA_INPUT_DEVICE / PARLA_OUTPUT_DEVICE)
-parla --devices
+python -m parla skip      # pula a fala atual
+python -m parla hush      # pula a atual e limpa a fila
 ```
-
-Replies **stream by default**: Parla speaks each sentence the moment it is
-generated (via `--output-format stream-json`), so the first words come out
-while Claude is still writing the rest. Use `--no-stream` for the
-wait-then-speak behaviour.
-
-Say a **stop word** (`"parar a call"`, `"encerrar call"`, `"tchau parla"`) or
-press **Ctrl+C** to end the call.
-
-Configuration is via CLI flags or a `.env` file — copy `.env.example` to `.env`.
-CLI flags override environment variables.
 
 ---
 
-## Local vs OpenAI — trade-offs
+## Configuração (`.env`)
 
-| | Local (default) | OpenAI |
+Crie um arquivo `.env` na pasta do parla (já vem um pronto). As principais
+opções:
+
+| Variável | O que faz | Padrão |
 |---|---|---|
-| Cost | Free | Per minute / per character |
-| Privacy | Audio never leaves your machine | Audio/text sent to OpenAI |
-| Quality | Good (Whisper) / modest (OS TTS) | Higher, especially TTS |
-| First run | Downloads the Whisper model (~1.5 GB for `medium`) | Instant |
-| Hardware | CPU fine; GPU faster | Negligible local load |
+| `PARLA_TTS` | Backend de voz: `edge`, `system` ou `openai` | `system` |
+| `PARLA_EDGE_VOICE` | Voz neural PT-BR | `pt-BR-FranciscaNeural` |
+| `PARLA_SPEAK_PROGRESS` | Fala as prosas durante o turno (não só a final) | `true` |
+| `PARLA_NARRATE_TOOLS` | Anuncia uso de tools (Read/Edit/Bash/MCP) | `false` |
+| `PARLA_VERBOSITY` | `quiet` (só resposta), `normal`, `verbose` | `normal` |
+| `PARLA_SPEAK_NOTIFICATIONS` | Fala os pedidos de permissão | `true` |
+| `PARLA_VOICE_PER_PROJECT` | Voz distinta por projeto | `true` |
+| `PARLA_ANNOUNCE_PROJECT` | Diz "Em &lt;projeto&gt;" ao trocar de projeto | `true` |
+| `PARLA_VOICE_MAP` | Fixa vozes por projeto: `pasta:voz,...` | (vazio) |
+| `PARLA_DAEMON_PORT` | Porta do daemon | `8888` |
 
-The **brain** (Claude Code) is independent of this choice. Its cost depends on
-how you authenticate `claude` (your subscription session vs. an API key).
+Vozes PT-BR disponíveis: `pt-BR-FranciscaNeural`, `pt-BR-AntonioNeural`,
+`pt-BR-ThalitaNeural`. Para listar todas:
 
----
-
-## Permissions & safety
-
-A hands-free voice agent that can edit files or run commands is a real risk.
-Parla defaults to the **safe** posture: actions that need approval are simply
-not taken (the CLI runs without elevated permissions). Raise this **only**
-deliberately:
-
-```env
-PARLA_CLAUDE_PERMISSION_MODE=acceptEdits   # let it edit files
-PARLA_CLAUDE_ALLOWED_TOOLS=Read,Bash,Edit  # scope the tools it may use
-PARLA_CLAUDE_DANGEROUS_SKIP=true           # ⚠️ skip ALL permission prompts
+```bash
+edge-tts --list-voices    # filtre por pt-BR
 ```
 
-Prefer scoping `allowedTools` and committing a per-project
-`.claude/settings.json` over blanket skipping.
+O que o parla **sempre** fala: a resposta do Claude, skills, slash commands,
+subagentes (início/fim) e pedidos de permissão. O uso de ferramentas comuns
+(ler/editar/rodar) fica silencioso por padrão — ligue com `PARLA_NARRATE_TOOLS=true`.
 
 ---
 
-## Extending
+## Vários projetos ao mesmo tempo
 
-- **Higher-quality local TTS** — implement `TtsProvider` with Piper or Kokoro
-  and register it in `parla/providers/tts.py`.
-- **Neural VAD** — replace `EnergyVad` in `parla/vad.py` with a Silero
-  (onnxruntime) detector; nothing else changes.
-- **Barge-in** — let the user interrupt mid-sentence by keeping the mic open
-  during playback with acoustic echo cancellation.
+Registre os hooks com `--global` e deixe **um** daemon rodando. Ele atende todas
+as suas sessões do Claude Code: cada projeto ganha uma voz distinta e, quando o
+projeto muda, ele anuncia "Em &lt;projeto&gt;". As falas nunca se sobrepõem — saem
+em fila, uma de cada vez, na ordem em que chegam.
+
+Para fixar a voz de um projeto, use o mapa no `.env`:
+
+```bash
+PARLA_VOICE_MAP=nexinvoice:pt-BR-FranciscaNeural,mutuus:pt-BR-ThalitaNeural
+```
 
 ---
 
-## Renaming the project
+## Problemas comuns
 
-`parla` is a placeholder name. To rebrand: rename the `parla/` package folder,
-update `name`/`[project.scripts]` in `pyproject.toml`, the `PARLA_*` env prefix
-in `parla/config.py`, and search-replace the string in the source. It's a
-mechanical find-and-replace.
+- **`parla` não é reconhecido** — use `python -m parla` (ou `python3 -m parla`).
+- **Mudo dentro do VS Code (Windows)** — o editor pode estar com o ambiente
+  antigo; feche e reabra por completo. Os hooks usam o caminho absoluto do
+  Python, então normalmente funcionam mesmo assim.
+- **Erro de áudio / PortAudio** — Ubuntu: `sudo apt install libportaudio2`;
+  macOS: `brew install portaudio`.
+- **Não fala nada** — confirme que o daemon (`parla listen`) está rodando e que
+  os hooks foram registrados (`install-hooks`) no projeto onde você abriu o
+  `claude`.
 
-## License
+---
 
-MIT — see [LICENSE](LICENSE).
+## Modo conversa (opcional)
+
+Além do sidecar, o parla tem um modo de conversa por voz bidirecional
+(`parla call`), em que ele captura o microfone, transcreve e responde falando.
+Requer o extra de transcrição:
+
+```bash
+pip install -e ".[local]"   # Whisper local, offline
+parla call
+```
+
+Este modo é secundário — o foco do parla é o `listen`.

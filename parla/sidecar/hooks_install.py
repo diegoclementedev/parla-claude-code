@@ -11,9 +11,21 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
-_HOOK_COMMAND = "parla _hook"
+
+def _python_quoted() -> str:
+    """Absolute path to the current Python, quoted if it contains spaces
+    (e.g. C:\\Users\\Diego Clemente\\...)."""
+    exe = sys.executable or "python"
+    return f'"{exe}"' if " " in exe else exe
+
+
+# Invoke via the absolute Python + `-m parla` so the hook does NOT depend on the
+# `parla` entry point being on PATH — critical on Windows, where the user-install
+# Scripts dir is often missing from PATH (and from the editor's inherited env).
+_HOOK_SUFFIX = "-m parla _hook"
 # Rich set powers the "Claude is working" narration; minimal is just replies.
 _EVENTS_RICH = (
     "Stop", "Notification", "StopFailure", "SessionStart",
@@ -24,7 +36,8 @@ _EVENTS_MINIMAL = ("Stop", "Notification")
 
 
 def _hook_command(port: int | None) -> str:
-    return f"{_HOOK_COMMAND} --port {port}" if port else _HOOK_COMMAND
+    base = f"{_python_quoted()} {_HOOK_SUFFIX}"
+    return f"{base} --port {port}" if port else base
 
 
 def _settings_path(scope: str, project_dir: str | None) -> Path:
@@ -44,9 +57,9 @@ def _load(path: Path) -> dict:
 
 
 def _is_our_hook(hook: dict) -> bool:
-    return hook.get("type") == "command" and str(
-        hook.get("command", "")
-    ).startswith(_HOOK_COMMAND)
+    cmd = str(hook.get("command", ""))
+    # Match any of our command shapes: "parla _hook", "<python> -m parla _hook".
+    return hook.get("type") == "command" and "parla" in cmd and "_hook" in cmd
 
 
 def _has_our_hook(entries: list) -> bool:
@@ -63,10 +76,15 @@ def install(scope: str = "project", project_dir: str | None = None,
 
     for event in events:
         entries = hooks.setdefault(event, [])
-        if not _has_our_hook(entries):
-            entries.append(
-                {"hooks": [{"type": "command", "command": command, "timeout": 10}]}
-            )
+        # Drop any previous parla hook so reinstalling refreshes the command
+        # (e.g. migrating an old "parla _hook" to the absolute-Python form).
+        entries[:] = [
+            group for group in entries
+            if not any(_is_our_hook(h) for h in group.get("hooks", []))
+        ]
+        entries.append(
+            {"hooks": [{"type": "command", "command": command, "timeout": 10}]}
+        )
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(settings, indent=2, ensure_ascii=False), encoding="utf-8")
